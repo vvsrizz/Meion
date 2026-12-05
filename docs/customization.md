@@ -39,7 +39,7 @@ Meion:UseFont("SpaceGrotesk", {
 })
 ```
 
-Call it before `CreateWindow`. It needs `getcustomasset` and `writefile`, and returns `false` (keeping the default font) when they are missing.
+Call it before `CreateWindow`. It needs `writefile` and either `getcustomasset` or `getsynasset`. It returns `false` and keeps the default font if these APIs are unavailable or loading fails. The playground uses the default font; the included Space Grotesk files are optional.
 
 ## Text
 
@@ -56,3 +56,5 @@ Meion:CreateWindow({
 ```
 
 `Meion.Text` lists every key with its default. Keys containing `%s` or `%d` are format strings.
+
+Key-gate wording can be set in `KeySystem.Text`; see [key-system.md](key-system.md). Tab and group icon colors follow the theme, including [Lucide and Solar icons](icons.md).

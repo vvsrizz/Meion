@@ -10,18 +10,20 @@ Notes for anyone (person or coding agent) working on Meion. The source has no co
 | `demo/demo.luau` | Demo that loads Meion from GitHub and uses every component. |
 | `docs/` | User-facing documentation. |
 | `assets/icons/` | Tab and group icons used by the demo (white PNGs, tinted in game). |
-| `assets/fonts/` | Space Grotesk (OFL), loaded at runtime with `Meion:UseFont`. |
+| `assets/fonts/` | Optional Space Grotesk (OFL), loaded with `Meion:UseFont`. |
 | `tools/` | Asset scripts and a local test bundler (see below). |
 
 Meion ships as a single file so it can be loaded with `loadstring(game:HttpGet(...))()` as well as `require` in Studio. Keep it that way unless a bundling step is added.
 
 ## Testing
 
-There is no automated test suite. Changes are checked by running the demo in an executor.
+Visual changes are checked by running the demos in an executor. The optional key-system and icon harnesses test logic and lifecycle with mocked Roblox services; they do not render the UI. See `tools/README.md` for commands.
 
 - `bash tools/bundle-delta.sh [output]` copies `assets/` into the executor workspace and writes the demo with the library inlined, so it runs offline. Defaults target the Delta executor on Android; pass an output path and set `DELTA_ASSETS` for other setups.
 - `python3 tools/make_icons.py assets/icons [size]` renders the line icons. Icons are defined as segments and arcs in `ICONS`.
 - After moving code around, check that no top-level local is used above its definition. In Luau that silently becomes a nil global and fails at runtime.
+- `node tools/test-key-system.mjs` compiles the library/demos and tests key-gate behavior using `luau-web`. Install that optional package separately; `LUAU_WEB_MODULE=/absolute/path/to/luau-web/src/index.js` lets the harness use an external install without adding a project dependency.
+- `node tools/test-icons.mjs` uses the same optional runtime to check named-icon caching, async assignment, throttling and cleanup. `python3 tools/fetch-icon-packs.py [pack:name ...]` downloads PNGs for offline builds; preserve the icon license notices.
 
 ## Design rules
 
@@ -70,7 +72,11 @@ The file is ordered: services, theme and style tables, utilities, `Maid`, intera
 
 **Welcome screen.** It sits under the title bar and stands in for the body (`_chromeParts()`) until Continue. Its entrance waits for the window to stop growing, because the layout re-runs every frame while it grows.
 
+**Key gate.** `CreateWindow` runs `runKeyGate` before `Window.new` when `KeySystem` is configured. It yields until a strict boolean validation succeeds or the gate is canceled; cancellation returns nil. Keep it isolated from main-window construction, with a separate Maid and no persistent frame loop. Its title-bar control reuses `_createControl`; a geometry adapter reuses `_commit`, `_constrain` and the interruptible follower. Attempt tokens invalidate late validator results after timeout/cancel. `Validate` takes precedence over local keys and never falls back on failure. No automatic HWID collection, key persistence or validation HTTP requests; the caller owns server validation and sensitive context.
+
 **Assets.** `resolveAsset()` passes Roblox content ids through and loads anything else with `getcustomasset`. `Meion:UseFont` writes a font-family JSON next to the font files. Both fall back quietly in Studio.
+
+**Named icons.** `lucide:name` and `solar:name` are resolved to white PNGs through wsrv/Iconify, never SVG content IDs. `bindIcon` performs work off the UI-construction path, deduplicates names, caps HTTP concurrency at three, and skips updates after window/image destruction. PNGs live at `Meion/icons/<pack>/<name>.png`. `RegisterIcons` overrides pack names with developer-owned Roblox IDs or paths for Studio/private/offline use; register before loading. Failures are cached per library instance. Keep pack names validated, preserve license attribution and never send key-system data to icon services.
 
 ## Adding a component
 

@@ -29,7 +29,7 @@ All options are optional.
 | `Position` | centered | `Vector2`, top-left corner in pixels. |
 | `SidebarCollapsed` | `true` | Start with the sidebar showing icons only. |
 | `Loading` | `true` | Loader before the window opens. `false` skips it, `{ Duration = 2 }` retimes it. |
-| `Welcome` | `{}` | Welcome screen, see [welcome-screen.md](welcome-screen.md). `false` skips it. |
+| `Welcome` | `{}` | Required welcome screen configuration, see [welcome-screen.md](welcome-screen.md). It cannot be skipped with `false`. |
 | `Footer` | `{}` | `{ Discord = "discord.gg/…", Executor = "name" }`. `false` hides the footer. |
 | `PillStats` | `true` | Show fps and ping on the minimized bar. |
 | `ConfirmClose` | `true` | Ask before closing from the × button. |
@@ -38,6 +38,7 @@ All options are optional.
 | `Name` | `"Meion"` | Name of the ScreenGui. |
 | `DisplayOrder` | `100` | ScreenGui display order. |
 | `OnClose` | | Called once after the window is gone. |
+| `KeySystem` | none | Optional key gate before window creation; see [key-system.md](key-system.md). `CreateWindow` yields and returns `nil` on cancel. |
 
 ### Badges
 
@@ -58,9 +59,21 @@ local main = window:AddSection("Main")
 local general = main:AddTab({ Name = "General", Icon = "rbxassetid://..." })
 ```
 
-`window:AddTab` adds a tab without a section header. The first tab is selected automatically. Icons can be Roblox asset ids or file paths in the executor workspace.
+`window:AddTab` adds a tab without a section header. The first tab is selected automatically. Icons can be Roblox content URLs, numeric asset IDs (numbers or strings), or file paths relative to the executor workspace. Local files require `getcustomasset` or `getsynasset`; successful registrations are cached. Copy the actual files too: a path alone does not download an icon. HTTP URLs are passed to Roblox, which may not support arbitrary image hosts.
+
+Lucide and Solar names are also supported, for example `Icon = "lucide:house"` or `Icon = "solar:home-2-linear"`. They load PNGs asynchronously and cache them locally. See [icons.md](icons.md) for requirements, offline/Studio overrides and licensing.
 
 A tab has `tab.Content` (its page) and `tab:Select()`. Most things go into groups, see [components.md](components.md).
+
+## Obfuscation and performance
+
+Prefer leaving the UI library outside heavy VM obfuscation and protecting only your application logic. Virtualizing input callbacks, graph calculations and animation helpers can multiply their cost; no UI can guarantee a frame rate under every obfuscator. Preserve Roblox method names, executor API globals and public table keys such as `Icon`, `AddTab` and `Set` across the library/caller boundary. Obfuscator-specific macros are not required by Meion.
+
+Every window starts with the welcome screen. The default graph uses 32 samples at two updates per second, pauses while loading or minimized, and stops after Continue. `PillStats = false` disables minimized statistics. Input movement/release listeners run only during an active interaction.
+
+Animations keep one interruptible tween per property. Repeated requests for the same target and timing reuse the running tween instead of restarting it. Glow updates are coalesced, and unchanged gradient sections, digit animations and rounded window/sidebar geometry are skipped without reducing animation frame rate.
+
+Build an offline test with `bash tools/bundle-delta.sh`. It writes `/sdcard/delta/Scripts/Meion Demo.luau` and copies assets into `/sdcard/Delta/Workspace/Meion`. Run that script in Delta to compare normal and obfuscated builds in the same game. Check the welcome graph, icons, sidebar, dragging/resizing, controls, notifications, minimize/restore and repeated destroy/reload. The playground uses default window settings and fonts; its controls update demo values without changing gameplay.
 
 ## Window methods
 

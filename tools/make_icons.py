@@ -1,21 +1,10 @@
-"""Renders the sidebar icons as white-on-transparent PNGs.
-
-Icons are line art on a 24-unit grid with a 2-unit stroke (the Lucide style),
-built from segments, circles and arcs. Each pixel's coverage comes from its
-distance to the nearest primitive, which gives clean anti-aliasing, round caps
-and round joins with no image library. White icons are tinted in-game with
-ImageColor3, so one file serves every state color.
-
-Usage: python3 tools/make_icons.py <out-dir> [size]
-"""
-
 import math
 import os
 import sys
 
 import png
 
-STROKE = 2.0  # in grid units
+STROKE = 2.0
 
 
 def seg(ax, ay, bx, by):
@@ -27,7 +16,6 @@ def circle(cx, cy, r):
 
 
 def arc(cx, cy, r, start, end):
-    """Arc from `start` to `end` degrees, increasing (screen coords, y down)."""
     return ("arc", cx, cy, r, start, end)
 
 
@@ -39,9 +27,8 @@ def poly(*points, closed=False):
 
 
 def _eye():
-    # Lens shape through (2,12) and (22,12) bulging 7 units up and down.
     r = (10**2 + 7**2) / (2 * 7)
-    edge = math.degrees(math.atan2(12 - (5 + r), 10))  # about -20 degrees
+    edge = math.degrees(math.atan2(12 - (5 + r), 10))
     return [
         arc(12, 5 + r, r, 180 - edge, 360 + edge),
         arc(12, 19 - r, r, -edge, 180 + edge),

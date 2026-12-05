@@ -28,4 +28,4 @@ Meion:CreateWindow({
 | `ContinueText`, `UnsupportedText` | Wording for those two spots. Everything else is in `Text`, see [customization.md](customization.md). |
 | `OnContinue` | Called when the player continues. |
 
-Set `Welcome = false` to open straight into the tabs.
+Every window opens with the welcome page. `Welcome` accepts a configuration table; omitting it (or passing `false`) uses the defaults rather than skipping the page. Continue opens the tabs.

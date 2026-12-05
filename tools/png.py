@@ -1,9 +1,3 @@
-"""Minimal pure-Python PNG reader/writer (8-bit RGB/RGBA, non-interlaced).
-
-No third-party dependencies, so the asset tools run on a bare Termux install.
-Pixels are returned as a flat bytearray, `channels` bytes per pixel.
-"""
-
 import struct
 import zlib
 
@@ -19,7 +13,6 @@ def _paeth(a, b, c):
 
 
 def read(path):
-    """Returns (width, height, channels, pixels)."""
     with open(path, "rb") as handle:
         data = handle.read()
     if data[:8] != SIGNATURE:
@@ -74,7 +67,6 @@ def read(path):
 
 
 def write_rgba(path, width, height, pixels):
-    """Writes RGBA pixels (flat bytearray) as a PNG."""
     stride = width * 4
     raw = bytearray()
     for y in range(height):

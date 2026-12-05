@@ -277,9 +277,9 @@ local WelcomeLooks = {
 }
 
 local GraphLooks = {
-	Samples = 40,
-	Interval = 0.25,
-	Subdivide = 3,
+	Samples = 32,
+	Interval = 0.5,
+	Subdivide = 1,
 	Smoothing = 0.5,
 	FpsLine = 2,
 	GlowLine = 6,
@@ -453,6 +453,24 @@ local DefaultText = {
 	Fps = "fps",
 	Ms = "ms",
 	Ping = "ping",
+	KeyTitle = "Key required",
+	KeyDescription = "Enter your key to continue.",
+	KeyPlaceholder = "Enter key",
+	KeyLabel = "Access key",
+	KeySubmit = "Unlock",
+	KeyGet = "Get key",
+	KeyChecking = "Checking key…",
+	KeyAccepted = "Key accepted.",
+	KeyInvalid = "That key is invalid. Try again.",
+	KeyRequired = "Enter a key first.",
+	KeyHWIDMismatch = "This key is bound to another device.",
+	KeyExpired = "This key has expired.",
+	KeyRevoked = "This key has been revoked.",
+	KeyValidationError = "Unable to check the key. Please try again.",
+	KeyTimeout = "The key check timed out. Please try again.",
+	KeyCopied = "Key link copied to clipboard.",
+	KeyCopyFailed = "Could not copy the key link on this executor.",
+	KeyFooter = "Access verification",
 }
 
 local function create(className, props, children)
@@ -483,13 +501,26 @@ local function tween(instance, info, goals)
 	end
 	for property, value in goals do
 		local previous = slots[property]
+		if previous and previous.Value == value and previous.Info == info then
+			continue
+		end
+		if not previous and instance[property] == value then
+			continue
+		end
 		if previous then
-			previous:Cancel()
+			slots[property] = nil
+			previous.Connection:Disconnect()
+			previous.Tween:Cancel()
+		end
+		if instance[property] == value then
+			continue
 		end
 		local playing = TweenService:Create(instance, info, { [property] = value })
-		slots[property] = playing
-		playing.Completed:Connect(function()
-			if slots[property] == playing then
+		local record = { Tween = playing, Value = value, Info = info }
+		slots[property] = record
+		record.Connection = playing.Completed:Connect(function()
+			record.Connection:Disconnect()
+			if slots[property] == record then
 				slots[property] = nil
 			end
 		end)
@@ -502,9 +533,12 @@ local function setNow(instance, property, value)
 	local playing = slots and slots[property]
 	if playing then
 		slots[property] = nil
-		playing:Cancel()
+		playing.Connection:Disconnect()
+		playing.Tween:Cancel()
 	end
-	instance[property] = value
+	if instance[property] ~= value then
+		instance[property] = value
+	end
 end
 
 local function mount(gui)
@@ -530,21 +564,162 @@ local function mount(gui)
 	error("[Meion] no container available for the GUI", 2)
 end
 
+local assetCache = {}
+local iconLoads = {}
+local iconFailures = {}
+local registeredIcons = { lucide = {}, solar = {} }
+local iconActive = 0
+local iconWaiters = {}
+
+local function iconName(source)
+	if type(source) ~= "string" then
+		return nil
+	end
+	local pack, name = string.match(source, "^([a-z]+):([a-z0-9%-]+)$")
+	if pack == "lucide" or pack == "solar" then
+		return pack, name
+	end
+	return nil
+end
+
+local function customAsset(source)
+	for _, loader in { getcustomasset or false, getsynasset or false } do
+		if type(loader) == "function" then
+			local ok, id = pcall(loader, source)
+			if ok and type(id) == "string" and id ~= "" then
+				return id
+			end
+		end
+	end
+	return nil
+end
+
+local function resolvePackIcon(pack, name)
+	local key = pack .. ":" .. name
+	if assetCache[key] then
+		return assetCache[key]
+	end
+	if iconLoads[key] then
+		iconLoads[key].Event:Wait()
+		return assetCache[key] or ""
+	end
+	if iconFailures[key] then
+		return ""
+	end
+	local pending = Instance.new("BindableEvent")
+	iconLoads[key] = pending
+	local hasSlot = false
+	local ok, id = pcall(function()
+		local override = registeredIcons[pack][name]
+		if override ~= nil then
+			local source = tostring(override)
+			if string.match(source, "^%d+$") then
+				return "rbxassetid://" .. source
+			end
+			if string.find(source, "^rbx") or string.find(source, "^https?://") then
+				return source
+			end
+			return assert(customAsset(source), "local icon registration failed")
+		end
+		assert(type(getcustomasset) == "function" or type(getsynasset) == "function", "custom asset API unavailable; register Roblox IDs with Meion:RegisterIcons")
+		local folder = "Meion/icons/" .. pack
+		local path = folder .. "/" .. name .. ".png"
+		local exists = type(isfile) == "function" and isfile(path)
+		if exists and type(readfile) == "function" then
+			local data = readfile(path)
+			exists = type(data) == "string" and #data >= 24 and #data <= 262144
+				and string.sub(data, 1, 8) == "\137PNG\r\n\26\n"
+		end
+		if not exists then
+			assert(type(writefile) == "function" and type(makefolder) == "function", "file APIs unavailable")
+			pcall(makefolder, "Meion")
+			pcall(makefolder, "Meion/icons")
+			pcall(makefolder, folder)
+			local svg = "https://api.iconify.design/" .. pack .. "/" .. name .. ".svg?color=%23ffffff&width=64&height=64"
+			local url = "https://wsrv.nl/?url=" .. HttpService:UrlEncode(svg) .. "&output=png"
+			if iconActive >= 3 then
+				local waiter = Instance.new("BindableEvent")
+				table.insert(iconWaiters, waiter)
+				waiter.Event:Wait()
+				waiter:Destroy()
+			else
+				iconActive += 1
+			end
+			hasSlot = true
+			local data = game:HttpGet(url)
+			assert(type(data) == "string" and #data >= 24 and #data <= 262144
+				and string.sub(data, 1, 8) == "\137PNG\r\n\26\n", "icon service did not return a valid PNG")
+			writefile(path, data)
+		end
+		return assert(customAsset(path), "PNG registration failed")
+	end)
+	if hasSlot then
+		local waiter = table.remove(iconWaiters, 1)
+		if waiter then waiter:Fire() else iconActive -= 1 end
+	end
+	if ok and type(id) == "string" and id ~= "" then
+		assetCache[key] = id
+	else
+		iconFailures[key] = true
+		warn("[Meion] could not load " .. key .. ": " .. tostring(id))
+	end
+	iconLoads[key] = nil
+	pending:Fire()
+	task.defer(function() pending:Destroy() end)
+	return assetCache[key] or ""
+end
+
 local function resolveAsset(source)
 	if not source or source == "" then
 		return ""
 	end
+	local pack, name = iconName(source)
+	if pack then
+		return resolvePackIcon(pack, name)
+	end
+	source = tostring(source)
+	if string.match(source, "^%d+$") then
+		return "rbxassetid://" .. source
+	end
 	if string.find(source, "^rbx") or string.find(source, "^https?://") then
 		return source
 	end
-	if typeof(getcustomasset) == "function" then
-		local ok, id = pcall(getcustomasset, source)
-		if ok and id then
-			return id
-		end
+	source = string.gsub(source, "\\", "/")
+	if assetCache[source] then
+		return assetCache[source]
+	end
+	local id = customAsset(source)
+	if id then
+		assetCache[source] = id
+		return id
 	end
 	warn("[Meion] could not load asset: " .. source)
 	return ""
+end
+
+local function bindIcon(maid, image, source)
+	local pack, name = iconName(source)
+	if not pack or assetCache[source] then
+		image.Image = resolveAsset(source)
+		return
+	end
+	local alive = true
+	local destroying = image.Destroying:Connect(function() alive = false end)
+	maid:give(function()
+		alive = false
+		destroying:Disconnect()
+	end)
+	task.spawn(function()
+		if not alive then
+			destroying:Disconnect()
+			return
+		end
+		local id = resolvePackIcon(pack, name)
+		destroying:Disconnect()
+		if alive and id ~= "" then
+			image.Image = id
+		end
+	end)
 end
 
 local function glyphBar(props)
@@ -639,6 +814,55 @@ local function copyToClipboard(text)
 		elseif typeof(toclipboard) == "function" then toclipboard
 		else nil
 	return copy ~= nil and (pcall(copy, text))
+end
+
+local function checkKey(config, key, context)
+	if key == "" then
+		return false, nil, "Required"
+	end
+	if type(config.Validate) == "function" then
+		local accepted, message, code = config.Validate(key, context)
+		if type(accepted) ~= "boolean" then
+			return false, nil, "ValidationError"
+		end
+		return accepted, message, code
+	end
+	if type(config.Key) == "string" and key == config.Key then
+		return true
+	end
+	if type(config.Keys) == "table" then
+		for _, candidate in config.Keys do
+			if type(candidate) == "string" and key == candidate then
+				return true
+			end
+		end
+	end
+	return false, nil, "InvalidKey"
+end
+
+local KEY_ERROR_TEXT = {
+	Required = "KeyRequired",
+	InvalidKey = "KeyInvalid",
+	HWIDMismatch = "KeyHWIDMismatch",
+	Expired = "KeyExpired",
+	Revoked = "KeyRevoked",
+	ValidationError = "KeyValidationError",
+	NetworkError = "KeyValidationError",
+	Timeout = "KeyTimeout",
+}
+
+local function keyError(config, text, message, code)
+	if type(code) ~= "string" then
+		code = "InvalidKey"
+	end
+	local custom = type(config.Messages) == "table" and config.Messages[code or "InvalidKey"]
+	if type(custom) == "string" then
+		return custom
+	end
+	if type(message) == "string" and message ~= "" then
+		return message
+	end
+	return text[KEY_ERROR_TEXT[code or "InvalidKey"] or "KeyInvalid"]
 end
 
 local CHECK_STROKE = 2
@@ -753,6 +977,9 @@ local function createRollingNumber(parent, props)
 		for index, slot in slots do
 			local active = index >= first
 			local digit = if active then tonumber(string.sub(text, index - first + 1, index - first + 1)) else slot.Digit
+			if animate ~= false and digit == slot.Digit and active == slot.Active then
+				continue
+			end
 			local goals = {
 				Strip = UDim2.fromOffset(0, -digit * lineHeight),
 				Slot = UDim2.fromOffset(if active then digitWidth else 0, lineHeight),
@@ -864,6 +1091,8 @@ end
 local function bindStates(maid, target, render, trackPress)
 	local hovered, held = false, false
 	local pressInput = nil
+	local releaseConnection = nil
+	local focusConnection = nil
 	local current = "Idle"
 
 	local function update()
@@ -887,15 +1116,32 @@ local function bindStates(maid, target, render, trackPress)
 	end))
 
 	if trackPress then
+		local function release()
+			pressInput = nil
+			if releaseConnection then
+				releaseConnection:Disconnect()
+				releaseConnection = nil
+			end
+			if focusConnection then
+				focusConnection:Disconnect()
+				focusConnection = nil
+			end
+		end
+		maid:give(release)
 		maid:give(target.InputBegan:Connect(function(input)
 			if isPointerDown(input) then
+				release()
 				pressInput = input
-				update()
-			end
-		end))
-		maid:give(UserInputService.InputEnded:Connect(function(input)
-			if pressInput and isSameGesture(pressInput, input) then
-				pressInput = nil
+				releaseConnection = UserInputService.InputEnded:Connect(function(ended)
+					if pressInput and isSameGesture(pressInput, ended) then
+						release()
+						update()
+					end
+				end)
+				focusConnection = UserInputService.WindowFocusReleased:Connect(function()
+					release()
+					update()
+				end)
 				update()
 			end
 		end))
@@ -910,12 +1156,22 @@ end
 local function bindGesture(maid, handle, callbacks)
 	local activeInput = nil
 	local origin = nil
+	local connections = {}
+
+	local function disconnect()
+		for _, connection in connections do
+			connection:Disconnect()
+		end
+		table.clear(connections)
+	end
+	maid:give(disconnect)
 
 	local function finish()
 		if not activeInput then
 			return
 		end
 		activeInput = nil
+		disconnect()
 		callbacks.Ended()
 	end
 
@@ -929,31 +1185,27 @@ local function bindGesture(maid, handle, callbacks)
 		activeInput = input
 		origin = input.Position
 		callbacks.Began(input)
+		connections[1] = UserInputService.InputChanged:Connect(function(changed)
+			if not activeInput then
+				return
+			end
+			local mouseDrag = activeInput.UserInputType == Enum.UserInputType.MouseButton1
+				and changed.UserInputType == Enum.UserInputType.MouseMovement
+			if changed == activeInput or mouseDrag then
+				local delta = changed.Position - origin
+				callbacks.Moved(Vector2.new(delta.X, delta.Y))
+			end
+		end)
+		connections[2] = UserInputService.InputEnded:Connect(function(ended)
+			if activeInput and isSameGesture(activeInput, ended) then
+				finish()
+			end
+		end)
+		connections[3] = UserInputService.WindowFocusReleased:Connect(finish)
 	end))
-
-	maid:give(UserInputService.InputChanged:Connect(function(input)
-		if not activeInput then
-			return
-		end
-		local mouseDrag = activeInput.UserInputType == Enum.UserInputType.MouseButton1
-			and input.UserInputType == Enum.UserInputType.MouseMovement
-		if input == activeInput or mouseDrag then
-			local delta = input.Position - origin
-			callbacks.Moved(Vector2.new(delta.X, delta.Y))
-		end
-	end))
-
-	maid:give(UserInputService.InputEnded:Connect(function(input)
-		if activeInput and isSameGesture(activeInput, input) then
-			finish()
-		end
-	end))
-
-	maid:give(UserInputService.WindowFocusReleased:Connect(finish))
 end
 
 local FADE_PROPERTIES = {
-	GuiObject = { "BackgroundTransparency" },
 	TextLabel = { "TextTransparency" },
 	TextButton = { "TextTransparency" },
 	TextBox = { "TextTransparency" },
@@ -966,13 +1218,15 @@ local FADE_PROPERTIES = {
 local function snapshotTransparency(root)
 	local snapshot = {}
 	local function visit(instance)
-		for className, properties in FADE_PROPERTIES do
-			if instance:IsA(className) then
-				for _, property in properties do
-					local value = instance[property]
-					if value < 1 then
-						table.insert(snapshot, { instance, property, value })
-					end
+		if instance:IsA("GuiObject") and instance.BackgroundTransparency < 1 then
+			table.insert(snapshot, { instance, "BackgroundTransparency", instance.BackgroundTransparency })
+		end
+		local properties = FADE_PROPERTIES[instance.ClassName]
+		if properties then
+			for _, property in properties do
+				local value = instance[property]
+				if value < 1 then
+					table.insert(snapshot, { instance, property, value })
 				end
 			end
 		end
@@ -1270,7 +1524,7 @@ function Window.new(options)
 
 	self:_createPill(panel, options)
 
-	if options.Welcome ~= false then
+	do
 		local config = if type(options.Welcome) == "table" then options.Welcome else {}
 		local footer = if type(options.Footer) == "table" then options.Footer else {}
 		self:_createWelcome(panel, config, config.Discord or footer.Discord)
@@ -1300,7 +1554,7 @@ function Window.new(options)
 	for _, value in { self._hairBase, self._separatorGlow, self._outlineGlow, self._separatorFade } do
 		maid:give(value)
 		maid:give(value.Changed:Connect(function()
-			self:_renderHairlines()
+			self:_queueHairlines()
 		end))
 	end
 	self:_renderHairlines()
@@ -2561,6 +2815,9 @@ function Window:_createWelcome(panel, config, discord)
 	local frames, elapsed, sincePing, ping = 0, 0, 1, readPing()
 	pingCounter:Set(ping, false)
 	self._welcomeStats = RunService.RenderStepped:Connect(function(dt)
+		if self._minimized or self._loading or not self._gui.Enabled then
+			return
+		end
 		frames += 1
 		elapsed += dt
 		sincePing += dt
@@ -3096,44 +3353,69 @@ function Window:_renderMaximizeGlyph()
 	end
 end
 
+function Window:_queueHairlines()
+	if self._hairlinesQueued or self._closing then
+		return
+	end
+	self._hairlinesQueued = true
+	task.defer(function()
+		self._hairlinesQueued = false
+		self:_renderHairlines()
+	end)
+end
+
 function Window:_renderHairlines()
 	if self._closing then
 		return
 	end
 	local base = self._hairBase.Value
+	local separatorFade = self._separatorFade.Value
+	local separatorGlow = self._separatorGlow.Value
+	local outlineGlow = self._outlineGlow.Value
+	local height = self._shownSize and self._shownSize.Y
+	local footerHeight = self:_footerHeight()
+	local cached = self._hairlineCache or {}
 	local soft = GlowLooks.Soft
-
-	local shown = 1 - self._separatorFade.Value
-	self._separator.BackgroundTransparency = 1 - (1 - base) * shown
-
 	local center = self._glowCenter
-	local reach = (math.max(center, 1 - center) + soft) * self._separatorGlow.Value
-	local function separatorLit(position)
-		return smoothstep((reach - math.abs(position - center)) / soft)
-	end
-	for _, layer in self._glowGradients do
-		layer.Gradient.Transparency = litSequence(separatorLit, 1, 1 - layer.Peak * shown)
+	if cached.Base ~= base or cached.Fade ~= separatorFade
+		or cached.Separator ~= separatorGlow or cached.Center ~= center then
+		local shown = 1 - separatorFade
+		self._separator.BackgroundTransparency = 1 - (1 - base) * shown
+		local reach = (math.max(center, 1 - center) + soft) * separatorGlow
+		local function separatorLit(position)
+			return smoothstep((reach - math.abs(position - center)) / soft)
+		end
+		for _, layer in self._glowGradients do
+			layer.Gradient.Transparency = litSequence(separatorLit, 1, 1 - layer.Peak * shown)
+		end
 	end
 
-	local front = self._outlineGlow.Value * (1 + soft)
+	local outlineChanged = cached.Base ~= base or cached.Outline ~= outlineGlow
+		or cached.Accent ~= Theme.Accent or cached.Hairline ~= Theme.Hairline
+	local front = outlineGlow * (1 + soft)
 	local function outlineLit(position)
 		return smoothstep((front - position) / soft)
 	end
-	local colors = {}
-	for index = 0, GlowLooks.Samples - 1 do
-		local position = index / (GlowLooks.Samples - 1)
-		colors[index + 1] = ColorSequenceKeypoint.new(position, Theme.Hairline:Lerp(Theme.Accent, outlineLit(position)))
+	if outlineChanged then
+		local colors = {}
+		for index = 0, GlowLooks.Samples - 1 do
+			local position = index / (GlowLooks.Samples - 1)
+			colors[index + 1] = ColorSequenceKeypoint.new(position, Theme.Hairline:Lerp(Theme.Accent, outlineLit(position)))
+		end
+		self._outlineGradient.Color = ColorSequence.new(colors)
+		self._outlineGradient.Transparency = litSequence(outlineLit, base, GlowLooks.OutlineTransparency)
 	end
-	self._outlineGradient.Color = ColorSequence.new(colors)
-	self._outlineGradient.Transparency = litSequence(outlineLit, base, GlowLooks.OutlineTransparency)
 
-	if self._footerSeparator and self._shownSize then
-		local height = self._shownSize.Y
-		local position = if height > 0 then math.clamp((height - self:_footerHeight()) / height, 0, 1) else 1
+	if self._footerSeparator and height and (outlineChanged or cached.Height ~= height or cached.FooterHeight ~= footerHeight) then
+		local position = if height > 0 then math.clamp((height - footerHeight) / height, 0, 1) else 1
 		local lit = outlineLit(position)
 		self._footerSeparator.BackgroundColor3 = Theme.Hairline:Lerp(Theme.Accent, lit)
 		self._footerSeparator.BackgroundTransparency = base + (GlowLooks.OutlineTransparency - base) * lit
 	end
+	cached.Base, cached.Fade, cached.Separator, cached.Outline = base, separatorFade, separatorGlow, outlineGlow
+	cached.Center, cached.Height, cached.FooterHeight = center, height, footerHeight
+	cached.Accent, cached.Hairline = Theme.Accent, Theme.Hairline
+	self._hairlineCache = cached
 end
 
 function Window:_startDragGlow(screenX)
@@ -3275,9 +3557,13 @@ end
 function Window:_layoutSidebar(width)
 	local m = self._metrics
 	width = math.round(width)
+	local footer = self:_footerHeight()
+	if self._sidebarLayoutWidth == width and self._sidebarLayoutFooter == footer and self._sidebarLayoutMetrics == m then
+		return
+	end
+	self._sidebarLayoutWidth, self._sidebarLayoutFooter, self._sidebarLayoutMetrics = width, footer, m
 	local inner = width - m.SidebarPadding * 2
 	local collapseArea = m.TabHeight + m.SidebarPadding
-	local footer = self:_footerHeight()
 
 	self._sidebar.Size = UDim2.new(0, width, 1, -footer)
 	self._tabList.Size = UDim2.new(0, inner, 1, -(CONTENT_TOP + collapseArea + m.FooterGap))
@@ -3632,11 +3918,12 @@ function Window:_addTab(section, options)
 		Name = "Icon",
 		AnchorPoint = Vector2.new(0, 0.5),
 		BackgroundTransparency = 1,
-		Image = resolveAsset(options.Icon),
+		Image = "",
 		ImageColor3 = Theme.TextMuted,
 		Visible = hasIcon,
 		Parent = button,
 	})
+	bindIcon(self._maid, tab._icon, options.Icon)
 	tab._iconScale = create("UIScale", { Parent = tab._icon })
 
 	tab._label = create("TextLabel", {
@@ -3945,10 +4232,11 @@ function Window:_addGroup(tab, options)
 			Position = UDim2.new(0, textLeft, 0.5, 0),
 			Size = UDim2.fromOffset(GroupLooks.IconSize, GroupLooks.IconSize),
 			BackgroundTransparency = 1,
-			Image = resolveAsset(options.Icon),
+			Image = "",
 			ImageColor3 = Theme.TextMuted,
 			Parent = header,
 		})
+		bindIcon(self._maid, icon, options.Icon)
 		textLeft += GroupLooks.IconSize + GroupLooks.IconGap
 	end
 	create("TextLabel", {
@@ -5166,14 +5454,26 @@ function Window:_startFollowing()
 end
 
 function Window:_applyFrame()
-	self._root.Position = UDim2.fromOffset(math.round(self._shownPos.X), math.round(self._shownPos.Y))
-	self._root.Size = UDim2.fromOffset(math.round(self._shownSize.X), math.round(self._shownSize.Y))
+	local x, y = math.round(self._shownPos.X), math.round(self._shownPos.Y)
+	local width, height = math.round(self._shownSize.X), math.round(self._shownSize.Y)
+	if self._frameX ~= x or self._frameY ~= y then
+		self._root.Position = UDim2.fromOffset(x, y)
+		self._frameX, self._frameY = x, y
+	end
+	if self._frameWidth ~= width or self._frameHeight ~= height then
+		self._root.Size = UDim2.fromOffset(width, height)
+		self._frameWidth, self._frameHeight = width, height
+	end
 
 	local bodyHeight = if self._minimized then self._size.Y else self._shownSize.Y
-	self._body.Size = UDim2.new(1, 0, 0, math.max(0, math.round(bodyHeight) - self._metrics.TitleHeight))
+	bodyHeight = math.max(0, math.round(bodyHeight) - self._metrics.TitleHeight)
+	if self._frameBodyHeight ~= bodyHeight then
+		self._body.Size = UDim2.new(1, 0, 0, bodyHeight)
+		self._frameBodyHeight = bodyHeight
+	end
 
 	if self._footer and self._outlineGlow and self._outlineGlow.Value > 0 then
-		self:_renderHairlines()
+		self:_queueHairlines()
 	end
 end
 
@@ -5537,6 +5837,301 @@ function Window:Destroy()
 	end
 end
 
+local function runKeyGate(options)
+	local config = options.KeySystem
+	assert(type(config) == "table", "[Meion] KeySystem must be a table")
+	assert(type(config.Validate) == "function" or (type(config.Key) == "string" and config.Key ~= "")
+		or (type(config.Keys) == "table" and next(config.Keys) ~= nil), "[Meion] configure KeySystem.Validate, Key or Keys")
+	local text = withDefaults(withDefaults(DefaultText, options.Text), config.Text)
+	local context = withDefaults({ UserId = Players.LocalPlayer.UserId, PlaceId = game.PlaceId }, config.Context)
+	local maid = Maid.new()
+	local done = create("BindableEvent", {})
+	maid:give(done)
+	local gui = create("ScreenGui", {
+		Name = (options.Name or "Meion") .. "KeyGate",
+		ResetOnSpawn = false,
+		IgnoreGuiInset = true,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		DisplayOrder = options.DisplayOrder or 100,
+	})
+	pcall(function() gui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets end)
+	mount(gui)
+	maid:give(gui)
+	local closed, busy, attempt, nextAttempt = false, false, 0, 0
+	local worker
+	local timeout = tonumber(config.Timeout) or 15
+	if timeout ~= timeout or timeout == math.huge or timeout <= 0 then timeout = 15 end
+	local cooldown = tonumber(config.Cooldown) or 0.75
+	if cooldown ~= cooldown or cooldown == math.huge or cooldown < 0 then cooldown = 0.75 end
+	local maxLength = tonumber(config.MaxLength) or 512
+	if maxLength ~= maxLength or maxLength == math.huge or maxLength < 1 then maxLength = 512 end
+	local hasLink = type(config.GetKeyUrl) == "string" and config.GetKeyUrl ~= ""
+	local root = create("Frame", {
+		Name = "KeyGate", BackgroundTransparency = 1, Parent = gui,
+	})
+	local geometry = setmetatable({ _gui = gui, _minimized = false, _loading = false }, Window)
+	function geometry:_applyFrame()
+		local x, y = math.round(self._shownPos.X), math.round(self._shownPos.Y)
+		local width, height = math.round(self._shownSize.X), math.round(self._shownSize.Y)
+		if self._frameX ~= x or self._frameY ~= y then
+			root.Position = UDim2.fromOffset(x, y)
+			self._frameX, self._frameY = x, y
+		end
+		if self._frameWidth ~= width or self._frameHeight ~= height then
+			root.Size = UDim2.fromOffset(width, height)
+			self._frameWidth, self._frameHeight = width, height
+		end
+	end
+	local function stopFollowing()
+		if geometry._follow then
+			geometry._follow:Disconnect()
+			geometry._follow = nil
+		end
+	end
+	maid:give(stopFollowing)
+	for layer = 1, Theme.ShadowLayers do
+		local spread = layer * Theme.ShadowStep
+		create("Frame", {
+			Name = "Shadow" .. layer, AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, Theme.ShadowOffsetY),
+			Size = UDim2.new(1, spread * 2, 1, spread * 2),
+			BackgroundColor3 = Theme.Shadow, BackgroundTransparency = Theme.ShadowLayerTransparency,
+			BorderSizePixel = 0, ZIndex = 0, Parent = root,
+		}, { create("UICorner", { CornerRadius = UDim.new(0, Theme.Radius + spread) }) })
+	end
+	local panel = create("Frame", {
+		Name = "Panel", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Theme.Background,
+		BorderSizePixel = 0, ClipsDescendants = true, Parent = root,
+	}, {
+		create("UICorner", { CornerRadius = UDim.new(0, Theme.Radius) }),
+		create("UIStroke", { Color = Theme.Hairline, Transparency = Theme.HairlineTransparency, Thickness = 1 }),
+	})
+	local function label(parent, name, value, size, color)
+		return create("TextLabel", {
+			Name = name, BackgroundTransparency = 1, FontFace = Theme.FontRegular,
+			Text = value, TextSize = size, TextColor3 = color, TextWrapped = true,
+			TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center,
+			Parent = parent,
+		})
+	end
+	local titleBar = create("Frame", { Name = "TitleBar", BackgroundTransparency = 1, Parent = panel })
+	local dragRegion = create("Frame", { Name = "KeyDragRegion", BackgroundTransparency = 1, Active = true, ClipsDescendants = true, Parent = titleBar })
+	local title = label(dragRegion, "Title", options.Title or text.KeyTitle, 16, Theme.TextPrimary)
+	title.FontFace = Theme.FontBold
+	title.TextWrapped = false
+	title.TextTruncate = Enum.TextTruncate.AtEnd
+	local chrome = {
+		_maid = maid, _metrics = Metrics.Regular, _controlButtons = {}, _glyphScales = {},
+		_controls = create("Frame", { Name = "Controls", AnchorPoint = Vector2.new(1, 0.5), BackgroundTransparency = 1, Parent = titleBar }),
+	}
+	local finish
+	local closeGlyph, closeBars = Window._createControl(chrome, "Cancel", 1, CloseLooks, function() finish(false) end)
+	local closeLength = math.round(GLYPH_SIZE * 1.2)
+	closeBars[1] = centeredBar(closeGlyph, UDim2.fromOffset(closeLength, GLYPH_STROKE), 45)
+	closeBars[2] = centeredBar(closeGlyph, UDim2.fromOffset(closeLength, GLYPH_STROKE), -45)
+	local topLine = create("Frame", {
+		Name = "TitleSeparator", BackgroundColor3 = Theme.Hairline,
+		BackgroundTransparency = Theme.HairlineTransparency, BorderSizePixel = 0, Parent = panel,
+	})
+	local footer = label(panel, "Footer", text.KeyFooter, 11, Theme.TextMuted)
+	local bottomLine = create("Frame", {
+		Name = "FooterSeparator", BackgroundColor3 = Theme.Hairline,
+		BackgroundTransparency = Theme.HairlineTransparency, BorderSizePixel = 0, Parent = panel,
+	})
+	local body = create("ScrollingFrame", {
+		Name = "Body", BackgroundTransparency = 1, BorderSizePixel = 0,
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 3,
+		ScrollBarImageColor3 = Theme.Border, Parent = panel,
+	}, {
+		create("UIPadding", { PaddingTop = UDim.new(0, 14), PaddingBottom = UDim.new(0, 14),
+			PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14) }),
+		create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8) }),
+	})
+	local description = label(body, "Description", text.KeyDescription, 13, Theme.TextMuted)
+	description.LayoutOrder = 1
+	description.Size = UDim2.new(1, 0, 0, 20)
+	description.AutomaticSize = Enum.AutomaticSize.Y
+	local field = label(body, "FieldName", text.KeyLabel, 11, Theme.TextHeader)
+	field.LayoutOrder = 2
+	field.Size = UDim2.new(1, 0, 0, 16)
+	local input = create("TextBox", {
+		Name = "Key", LayoutOrder = 3, BackgroundColor3 = Theme.Surface,
+		BorderSizePixel = 0, FontFace = Theme.FontRegular, Text = "",
+		PlaceholderText = text.KeyPlaceholder, PlaceholderColor3 = Theme.TextMuted,
+		TextColor3 = Theme.TextPrimary, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left,
+		ClearTextOnFocus = false, MultiLine = false, Parent = body,
+	}, {
+		create("UICorner", { CornerRadius = UDim.new(0, Theme.ControlRadius) }),
+		create("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) }),
+	})
+	local buttons = create("Frame", { Name = "Actions", AnchorPoint = Vector2.new(0, 1), BackgroundTransparency = 1, Parent = panel })
+	local function button(name, value, solid)
+		local control = create("TextButton", {
+			Name = name, BackgroundColor3 = if solid then Theme.Accent else Theme.Background,
+			BorderSizePixel = 0, FontFace = Theme.FontSemiBold, Text = value, TextSize = 13,
+			TextColor3 = if solid then contrastText(Theme.Accent) else Theme.TextMuted,
+			AutoButtonColor = false, Parent = buttons,
+		}, { create("UICorner", { CornerRadius = UDim.new(0, Theme.ControlRadius) }) })
+		bindStates(maid, control, function(state)
+			if closed or (solid and busy) then return end
+			if solid then
+				tween(control, Motion.Fast, { BackgroundColor3 = if state == "Pressed" then Theme.Accent:Lerp(Theme.Background, 0.18)
+					elseif state == "Hover" then Theme.Accent:Lerp(Theme.TextPrimary, 0.1) else Theme.Accent })
+			else
+				tween(control, Motion.Fast, { TextColor3 = if state == "Idle" then Theme.TextMuted else Theme.TextPrimary })
+			end
+		end, true)
+		return control
+	end
+	local submit = button("Submit", text.KeySubmit, true)
+	local getKey = button("GetKey", text.KeyGet, false)
+	getKey.Visible = hasLink
+	getKey.TextXAlignment = Enum.TextXAlignment.Left
+	local status = label(body, "Status", "", 12, Theme.TextMuted)
+	status.LayoutOrder = 4
+	status.Size = UDim2.new(1, 0, 0, 18)
+	status.AutomaticSize = Enum.AutomaticSize.Y
+	local function setStatus(message, color)
+		status.Text = message
+		tween(status, Motion.Fast, { TextColor3 = color })
+	end
+	local function layout()
+		if closed then return end
+		local viewport = gui.AbsoluteSize
+		if viewport.X <= 0 or viewport.Y <= 0 then
+			viewport = if workspace.CurrentCamera then workspace.CurrentCamera.ViewportSize else Vector2.new(800, 600)
+		end
+		local m = if isCompactViewport(viewport) then Metrics.Compact else Metrics.Regular
+		local size = Vector2.new(math.min(460, math.floor(viewport.X * m.MaxFraction)), math.min(300, math.floor(viewport.Y * m.MaxFraction)))
+		geometry._metrics = withDefaults(m, {
+			MinSize = Vector2.new(math.min(m.MinSize.X, size.X), math.min(m.MinSize.Y, size.Y)),
+		})
+		stopFollowing()
+		geometry:_commit(geometry._pos or (viewport - size) / 2, size, false, true)
+		setNow(root, "Position", UDim2.fromOffset(math.round(geometry._pos.X), math.round(geometry._pos.Y)))
+		titleBar.Size = UDim2.new(1, 0, 0, m.TitleHeight)
+		dragRegion.Size = UDim2.new(1, -(m.ControlSize + m.ControlsRight + 8), 1, 0)
+		title.Position = UDim2.fromOffset(14, 0)
+		title.Size = UDim2.new(1, -14, 1, 0)
+		chrome._metrics = m
+		chrome._controls.Position = UDim2.new(1, -m.ControlsRight, 0.5, 0)
+		chrome._controls.Size = UDim2.fromOffset(m.ControlSize, m.ControlSize)
+		chrome._controlButtons[1].Size = UDim2.fromScale(1, 1)
+		chrome._glyphScales[1].Scale = m.GlyphScale
+		topLine.Position = UDim2.fromOffset(0, m.TitleHeight)
+		topLine.Size = UDim2.new(1, 0, 0, 1)
+		footer.Position = UDim2.new(0, 16, 1, -m.FooterHeight)
+		footer.Size = UDim2.new(1, -32, 0, m.FooterHeight)
+		bottomLine.Position = UDim2.new(0, 0, 1, -m.FooterHeight)
+		bottomLine.Size = UDim2.new(1, 0, 0, 1)
+		body.Position = UDim2.fromOffset(0, m.TitleHeight + 1)
+		local actionHeight = math.max(m.ControlHeight, 34)
+		body.Size = UDim2.new(1, 0, 1, -(m.TitleHeight + m.FooterHeight + actionHeight + 22))
+		input.Size = UDim2.new(1, 0, 0, m.ControlHeight)
+		buttons.Position = UDim2.new(0, 14, 1, -(m.FooterHeight + 14))
+		buttons.Size = UDim2.new(1, -28, 0, actionHeight)
+		submit.AnchorPoint = Vector2.new(1, 0)
+		submit.Position = UDim2.fromScale(1, 0)
+		submit.Size = UDim2.new(0.38, 0, 1, 0)
+		getKey.Size = UDim2.new(0.58, 0, 1, 0)
+	end
+	local function stopWorker()
+		if worker then pcall(task.cancel, worker) worker = nil end
+	end
+	finish = function(accepted, immediate)
+		if closed then return end
+		closed = true
+		chrome._closing = true
+		stopFollowing()
+		attempt += 1
+		stopWorker()
+		input.Text = ""
+		if immediate then
+			done:Fire(accepted)
+			return
+		end
+		for _, entry in snapshotTransparency(root) do
+			tween(entry[1], Motion.Exit, { [entry[2]] = 1 })
+		end
+		tween(root, Motion.Exit, { Position = UDim2.fromOffset(math.round(geometry._shownPos.X), math.round(geometry._shownPos.Y) + 8) })
+		task.delay(Motion.Exit.Time, function() done:Fire(accepted) end)
+	end
+	local function setBusy(value)
+		busy = value
+		input.TextEditable = not value
+		submit.Text = if value then text.KeyChecking else text.KeySubmit
+		tween(submit, Motion.Fast, { BackgroundColor3 = if value then Theme.Accent:Lerp(Theme.Background, 0.2) else Theme.Accent })
+	end
+	local function verify()
+		if closed or busy or os.clock() < nextAttempt then return end
+		local key = input.Text
+		if config.Trim ~= false then key = string.match(key, "^%s*(.-)%s*$") end
+		if key == "" or #key > maxLength then
+			setStatus(keyError(config, text, nil, if key == "" then "Required" else "InvalidKey"), Theme.Danger)
+			return
+		end
+		attempt += 1
+		local token = attempt
+		setBusy(true)
+		setStatus(text.KeyChecking, Theme.TextMuted)
+		local function complete(accepted, message, code)
+			if closed or token ~= attempt then return end
+			attempt += 1
+			setBusy(false)
+			nextAttempt = os.clock() + cooldown
+			if accepted then
+				setStatus(text.KeyAccepted, Theme.Success)
+				finish(true)
+			else
+				setStatus(keyError(config, text, message, code), Theme.Danger)
+			end
+		end
+		task.delay(timeout, function()
+			if not closed and token == attempt then
+				stopWorker()
+				complete(false, nil, "Timeout")
+			end
+		end)
+		worker = task.spawn(function()
+			local ok, accepted, message, code = pcall(checkKey, config, key, table.clone(context))
+			if token == attempt then worker = nil end
+			if not ok then complete(false, nil, "ValidationError")
+			else complete(accepted, message, code) end
+		end)
+	end
+	maid:give(submit.Activated:Connect(verify))
+	maid:give(input.FocusLost:Connect(function(enterPressed) if enterPressed then verify() end end))
+	maid:give(gui.Destroying:Connect(function() finish(false, true) end))
+	maid:give(getKey.Activated:Connect(function()
+		if closed or not hasLink then return end
+		local copied = copyToClipboard(config.GetKeyUrl)
+		setStatus(if copied then text.KeyCopied else text.KeyCopyFailed, if copied then Theme.Success else Theme.Danger)
+	end))
+	bindStates(maid, input, function(state)
+		if not closed then tween(input, Motion.Fast, { BackgroundColor3 = if state == "Idle" then Theme.Surface else Theme.SurfaceHover }) end
+	end, false)
+	local dragOrigin
+	bindGesture(maid, dragRegion, {
+		CanBegin = function() return not closed end,
+		Began = function()
+			dragOrigin = geometry._pos
+			setNow(root, "Position", UDim2.fromOffset(math.round(geometry._shownPos.X), math.round(geometry._shownPos.Y)))
+		end,
+		Moved = function(delta) if not closed then geometry:_commit(dragOrigin + delta, geometry._size, false) end end,
+		Ended = function() end,
+	})
+	maid:give(gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout))
+	layout()
+	setNow(root, "Position", UDim2.fromOffset(math.round(geometry._pos.X), math.round(geometry._pos.Y) + 8))
+	fadeIn(snapshotTransparency(root), Motion.Slow)
+	tween(root, Motion.Slow, { Position = UDim2.fromOffset(math.round(geometry._pos.X), math.round(geometry._pos.Y)) })
+	local accepted = done.Event:Wait()
+	stopWorker()
+	maid:clean()
+	return accepted == true
+end
+
 local notices = { Gui = nil, Items = {}, Ticker = nil }
 
 local function noticesGui()
@@ -5616,7 +6211,8 @@ local function ensureNoticeTicker()
 		return
 	end
 	notices.Ticker = RunService.Heartbeat:Connect(function(dt)
-		for _, item in table.clone(notices.Items) do
+		for index = #notices.Items, 1, -1 do
+			local item = notices.Items[index]
 			if not item.Hovered and item.Duration ~= math.huge and item.Entered then
 				item.Remaining -= dt
 				item.Progress.Size = UDim2.fromScale(math.clamp(item.Remaining / item.Duration, 0, 1), 1)
@@ -5854,10 +6450,34 @@ local Meion = {
 	Text = DefaultText,
 }
 
+function Meion:RegisterIcons(pack, icons)
+	assert(registeredIcons[pack] and type(icons) == "table", "[Meion] expected lucide or solar and an icon table")
+	for name, source in icons do
+		local key = pack .. ":" .. tostring(name)
+		assert(type(name) == "string" and iconName(key)
+			and ((type(source) == "string" and source ~= "") or type(source) == "number"), "[Meion] invalid icon registration")
+		assert(not iconLoads[key], "[Meion] register icons before loading them")
+		registeredIcons[pack][name] = source
+		assetCache[key], iconFailures[key] = nil, nil
+	end
+	return self
+end
+
+function Meion:PreloadIcons(icons)
+	local results = {}
+	for _, name in icons do
+		results[name] = resolveAsset(name)
+	end
+	return results
+end
+
 function Meion:CreateWindow(options)
 	options = options or {}
 	if options.Theme then
 		self:SetTheme(options.Theme)
+	end
+	if options.KeySystem ~= nil and options.KeySystem ~= false and not runKeyGate(options) then
+		return nil
 	end
 	return Window.new(options)
 end
@@ -5895,7 +6515,7 @@ local FONT_WEIGHTS = {
 }
 
 function Meion:UseFont(familyName, files)
-	if typeof(getcustomasset) ~= "function" or typeof(writefile) ~= "function" then
+	if (type(getcustomasset) ~= "function" and type(getsynasset) ~= "function") or typeof(writefile) ~= "function" then
 		return false
 	end
 
@@ -5909,12 +6529,12 @@ function Meion:UseFont(familyName, files)
 				name = weightName,
 				weight = weight,
 				style = "normal",
-				assetId = getcustomasset(path),
+				assetId = assert(customAsset(path), "could not load font " .. tostring(path)),
 			})
 		end
 		local jsonPath = (if folder ~= "" then folder .. "/" else "") .. familyName .. ".json"
 		writefile(jsonPath, HttpService:JSONEncode({ name = familyName, faces = faces }))
-		return getcustomasset(jsonPath)
+		return customAsset(jsonPath)
 	end)
 	if not ok or not familyId then
 		warn("[Meion] custom font failed, keeping the default: " .. tostring(familyId))

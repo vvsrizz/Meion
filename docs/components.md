@@ -8,6 +8,8 @@ local group = tab:AddGroup({ Name = "Combat", Icon = "rbxassetid://..." })
 
 `Side` (`"Left"` or `"Right"`) picks a column. By default groups alternate. Narrow pages use a single column.
 
+Group `Icon` also accepts Lucide and Solar names, such as `"lucide:settings-2"` or `"solar:key-linear"`; see [icons.md](icons.md).
+
 Callbacks run in their own thread, so an error in one doesn't affect the UI.
 
 ## Toggle

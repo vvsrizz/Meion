@@ -1,23 +1,26 @@
 local REPO = "https://raw.githubusercontent.com/vvsrizz/Meion/main/"
 local Meion = loadstring(game:HttpGet(REPO .. "src/Meion.luau"))()
 
-local FOLDER = "Meion/"
-
 local function asset(path)
-	local file = FOLDER .. path
-	if isfile and not isfile(file) and writefile and makefolder then
-		local folder = string.match(file, "^(.*)/")
-		local built = ""
-		for part in string.gmatch(folder, "[^/]+") do
-			built = if built == "" then part else built .. "/" .. part
-			if not isfolder(built) then
-				makefolder(built)
+	local file = "Meion/" .. path
+	local ok, message = pcall(function()
+		if type(isfile) == "function" and isfile(file) then
+			return
+		end
+		assert(type(writefile) == "function" and type(makefolder) == "function", "file APIs unavailable")
+		local folder = ""
+		for part in string.gmatch(string.match(file, "^(.*)/"), "[^/]+") do
+			folder = if folder == "" then part else folder .. "/" .. part
+			if type(isfolder) ~= "function" or not isfolder(folder) then
+				pcall(makefolder, folder)
 			end
 		end
-		local ok, data = pcall(game.HttpGet, game, REPO .. "assets/" .. path)
-		if ok then
-			writefile(file, data)
-		end
+		local data = game:HttpGet(REPO .. "assets/" .. path)
+		assert(type(data) == "string" and #data > 0, "empty response")
+		writefile(file, data)
+	end)
+	if not ok then
+		warn("[Meion playground] " .. path .. ": " .. tostring(message))
 	end
 	return file
 end
@@ -26,157 +29,203 @@ local function icon(name)
 	return asset("icons/" .. name .. ".png")
 end
 
-Meion:UseFont("SpaceGrotesk", {
-	Regular = asset("fonts/SpaceGrotesk-Regular.ttf"),
-	Medium = asset("fonts/SpaceGrotesk-Medium.ttf"),
-	SemiBold = asset("fonts/SpaceGrotesk-SemiBold.ttf"),
-	Bold = asset("fonts/SpaceGrotesk-Bold.ttf"),
-})
-
 if _G.MeionDemo then
 	_G.MeionDemo:Destroy()
 end
 
+local alive = true
+local sampling = false
+local sampleConnection
+local notices = {}
 local window = Meion:CreateWindow({
-	Name = "MeionDemo",
-	Title = "MEION",
-	Badges = {
-		{ Text = "DEMO", Style = "Solid" },
-		{ Text = "v" .. Meion.Version, Style = "Outline" },
-	},
-	Welcome = {
-		Message = "This is the Meion demo. Every tab shows a different part of the library.",
-		Games = {
-			[game.PlaceId] = { Version = game.PlaceVersion - 2 },
-		},
-		OnContinue = function()
-			Meion:Notify({ Title = "Welcome back", Type = "Success" })
-		end,
-	},
+	OnClose = function()
+		alive = false
+		if sampleConnection then
+			sampleConnection:Disconnect()
+			sampleConnection = nil
+		end
+		for _, notice in notices do
+			notice:Dismiss()
+		end
+	end,
 })
 _G.MeionDemo = window
 
-local function log(...)
-	print("[Meion demo]", ...)
+local function notify(title, text, tier)
+	local notice = Meion:Notify({ Title = title, Text = text, Type = tier or "Info" })
+	table.insert(notices, notice)
 end
 
-local main = window:AddSection("Main")
+local playground = window:AddSection("Playground")
+local home = playground:AddTab({ Name = "Start here", Icon = icon("home") })
+local controls = playground:AddTab({ Name = "Controls", Icon = icon("sliders") })
+local feedback = playground:AddTab({ Name = "Feedback", Icon = icon("eye") })
+local diagnostics = window:AddSection("Testing")
+local checks = diagnostics:AddTab({ Name = "Runtime checks", Icon = icon("crosshair") })
+local icons = diagnostics:AddTab({ Name = "Icon packs", Icon = "solar:widget-2-linear" })
 
-local general = main:AddTab({ Name = "General", Icon = icon("home") })
+local lucide = icons:AddGroup({ Name = "Lucide / house", Icon = "lucide:house" })
+lucide:AddLabel('Use Icon = "lucide:house" on a tab or a group. Named icons load in the background and reuse their PNG cache.')
+local lucideSettings = icons:AddGroup({ Name = "Lucide / settings-2", Icon = "lucide:settings-2" })
+lucideSettings:AddLabel('Try other Lucide names such as "lucide:shield-check". Register your own Roblox asset IDs for Studio or private hosting.')
+local solar = icons:AddGroup({ Name = "Solar / home-2-linear", Icon = "solar:home-2-linear" })
+solar:AddLabel('Use Icon = "solar:home-2-linear". Solar names include their style suffix: linear, bold, outline and others.')
+local solarKey = icons:AddGroup({ Name = "Solar / key-linear", Icon = "solar:key-linear" })
+solarKey:AddLabel("The offline bundle includes this gallery's icons. Other names need internet on first use, then load from the executor workspace.")
 
-local tools = general:AddGroup({ Name = "Tools", Icon = icon("sliders") })
-tools:AddButton({ Name = "Panic", Callback = function() log("Panic") end })
-tools:AddButton({ Name = "Rejoin Server", Description = "Hops back into this server", Callback = function() log("Rejoin") end })
-tools:AddToggle({ Name = "Auto Claim Rewards", Callback = function(on) log("Auto Claim", on) end })
-tools:AddToggle({ Name = "Announce Death Counter", Default = true, Callback = function(on) log("Announce", on) end })
+local intro = home:AddGroup({ Name = "Your test bench", Icon = icon("home") })
+intro:AddLabel("A clean playground for Meion. Every control is interactive, but nothing here changes your character or the game.")
+intro:AddButton({ Name = "Try the controls", Callback = function() controls:Select() end })
+intro:AddButton({ Name = "Check performance", Callback = function() checks:Select() end })
 
-local about = general:AddGroup({ Name = "About", Icon = icon("user") })
-about:AddLabel("Meion is a UI library for Roblox. This demo uses every component it ships with.")
-about:AddButton({ Name = "Print Version", Callback = function() log("Meion", Meion.Version) end })
+local guide = home:AddGroup({ Name = "Try these gestures", Icon = icon("user") })
+guide:AddLabel("Drag the title bar, resize from an edge, and fold a card by tapping its heading. Collapse the sidebar to check icon alignment.")
+guide:AddLabel("Use the title controls to maximize, minimize and restore. Test both taps and drags on the minimized bar.")
+guide:AddButton({ Name = "Toggle sidebar", Callback = function() window:ToggleSidebar() end })
+guide:AddButton({ Name = "Minimize now", Callback = function() window:SetMinimized(true) end })
 
-local combat = main:AddTab({ Name = "Combat", Icon = icon("crosshair") })
+local state = {
+	Enabled = false,
+	Strength = 35,
+	Delay = 0.25,
+	Mode = "Balanced",
+	Layers = { "Labels" },
+	Nickname = "Explorer",
+	Limit = 12,
+}
+local output = home:AddGroup({ Name = "Live values", Icon = icon("sliders") })
+local summary = output:AddLabel("")
+local events = output:AddLabel("No interactions yet.")
+local eventCount = 0
 
-local aim = combat:AddGroup({ Name = "Aim", Icon = icon("crosshair") })
-aim:AddToggle({ Name = "Enabled", Callback = function(on) log("Aim", on) end })
-aim:AddToggle({ Name = "Prediction", Description = "Leads moving targets", Default = true, Callback = function(on) log("Prediction", on) end })
-aim:AddSlider({ Name = "Smoothness", Min = 0, Max = 100, Default = 65, Callback = function(value) log("Smoothness", value) end })
-aim:AddDropdown({
-	Name = "Mode",
-	Options = { "Hold", "Always", "Toggle" },
-	Default = "Hold",
-	Callback = function(mode) log("Mode", mode) end,
+local function render()
+	summary:SetText(string.format(
+		"%s | %s\nStrength: %s%% | Delay: %ss\nMode: %s | Limit: %s\nLayers: %s",
+		state.Nickname, if state.Enabled then "Enabled" else "Disabled",
+		tostring(state.Strength), tostring(state.Delay), state.Mode,
+		tostring(state.Limit), if #state.Layers > 0 then table.concat(state.Layers, ", ") else "None"
+	))
+end
+
+local function changed(key, value)
+	if not alive then
+		return
+	end
+	state[key] = value
+	eventCount += 1
+	events:SetText("Callbacks: " .. eventCount .. " | Last changed: " .. key)
+	render()
+end
+render()
+output:AddButton({ Name = "Print values", Callback = function() print("[Meion playground]", state) end })
+
+local switches = controls:AddGroup({ Name = "Switches & sliders", Icon = icon("sliders") })
+local enabled = switches:AddToggle({
+	Name = "Preview enabled", Description = "Updates the live values on Start here",
+	Default = state.Enabled, Callback = function(value) changed("Enabled", value) end,
 })
-aim:AddMultiDropdown({
-	Name = "Target Parts",
-	Options = { "Head", "Torso", "Arms", "Legs" },
-	Default = { "Head", "Torso" },
-	Callback = function(parts) log("Target Parts", table.concat(parts, ", ")) end,
+local strength = switches:AddSlider({
+	Name = "Strength", Min = 0, Max = 100, Default = state.Strength, Suffix = "%",
+	Callback = function(value) changed("Strength", value) end,
+})
+local delay = switches:AddSlider({
+	Name = "Delay", Min = 0.05, Max = 2, Increment = 0.05, Default = state.Delay, Suffix = "s",
+	Callback = function(value) changed("Delay", value) end,
 })
 
-local lock = combat:AddGroup({ Name = "Lock On", Icon = icon("eye") })
-lock:AddToggle({ Name = "Enabled", Callback = function(on) log("Lock On", on) end })
-lock:AddSlider({
-	Name = "Speed",
-	Min = 0.1,
-	Max = 2,
-	Increment = 0.05,
-	Default = 0.6,
-	Suffix = "s",
-	Callback = function(value) log("Speed", value) end,
+local selections = controls:AddGroup({ Name = "Lists & fields", Icon = icon("user") })
+local mode = selections:AddDropdown({
+	Name = "Preset", Options = { "Quiet", "Balanced", "Detailed", "Compact", "Wide", "Custom", "Experimental" },
+	Default = state.Mode, Callback = function(value) changed("Mode", value) end,
 })
-lock:AddDropdown({
-	Name = "Priority",
-	Options = { "Closest", "Lowest Health", "Cursor" },
-	Placeholder = "Pick a priority",
-	Callback = function(priority) log("Priority", priority) end,
+local layers = selections:AddMultiDropdown({
+	Name = "Visible layers", Options = { "Labels", "Markers", "Guides", "Distances", "Highlights", "Bounds" },
+	Default = table.clone(state.Layers), Callback = function(value) changed("Layers", value) end,
 })
-lock:AddInput({ Name = "Whitelist", Placeholder = "Usernames, comma separated", Callback = function(text) log("Whitelist", text) end })
-
-local visuals = window:AddSection("Visuals")
-
-local esp = visuals:AddTab({ Name = "ESP", Icon = icon("eye") })
-local players = esp:AddGroup({ Name = "Players", Icon = icon("user") })
-players:AddToggle({ Name = "Boxes", Callback = function(on) log("Boxes", on) end })
-players:AddToggle({ Name = "Names", Default = true, Callback = function(on) log("Names", on) end })
-players:AddToggle({ Name = "Distance", Callback = function(on) log("Distance", on) end })
-
-local player = visuals:AddTab({ Name = "Player", Icon = icon("user") })
-local movement = player:AddGroup({ Name = "Movement", Icon = icon("user") })
-movement:AddToggle({ Name = "Infinite Jump", Callback = function(on) log("Infinite Jump", on) end })
-movement:AddSlider({ Name = "Walk Speed", Min = 16, Max = 120, Default = 16, Callback = function(value) log("Walk Speed", value) end })
-movement:AddInput({ Name = "Jump Power", Default = "50", Placeholder = "50", Numeric = true, Callback = function(value) log("Jump Power", value) end })
-movement:AddDropdown({
-	Name = "Teleport To",
-	Options = { "Spawn", "Shop", "Arena", "Boss Room", "Lobby", "Secret Base", "Docks", "Tower" },
-	Placeholder = "Choose a place",
-	Callback = function(place) log("Teleport To", place) end,
+selections:AddInput({
+	Name = "Nickname", Default = state.Nickname, Placeholder = "Enter any name", Live = true,
+	Callback = function(value) changed("Nickname", value) end,
 })
-movement:AddButton({ Name = "Reset Character", Callback = function() log("Reset") end })
+selections:AddInput({
+	Name = "Item limit", Default = tostring(state.Limit), Numeric = true,
+	Callback = function(value) changed("Limit", value) end,
+})
 
-local settings = window:AddSection("Settings")
-
-local interface = settings:AddTab({ Name = "Interface", Icon = icon("sliders") })
-
-local notifications = interface:AddGroup({ Name = "Notifications", Icon = icon("eye") })
-notifications:AddButton({
-	Name = "Info",
+local actions = controls:AddGroup({ Name = "Handle methods", Icon = icon("crosshair") })
+actions:AddButton({
+	Name = "Apply a sample preset",
+	Description = "Tests Set on toggles, sliders and dropdowns",
 	Callback = function()
-		Meion:Notify({ Title = "Config loaded", Text = "Your settings for this game were restored.", Type = "Info" })
+		enabled:Set(true)
+		strength:Set(80)
+		delay:Set(0.5)
+		mode:Set("Detailed")
+		layers:Set({ "Labels", "Guides", "Bounds" })
 	end,
 })
-notifications:AddButton({
-	Name = "Success",
-	Callback = function()
-		Meion:Notify({ Title = "Saved", Type = "Success" })
-	end,
-})
-notifications:AddButton({
-	Name = "Warning",
-	Callback = function()
-		Meion:Notify({ Title = "Game updated", Text = "This place changed since the script was built.", Type = "Warning" })
-	end,
-})
-notifications:AddButton({
-	Name = "Alert",
-	Callback = function()
-		Meion:Notify({ Title = "Heads up", Text = "Alerts stay until you dismiss them.", Type = "Alert" })
-	end,
-})
+actions:AddButton({ Name = "Open preset list", Callback = function() mode:Open() end })
+actions:AddButton({ Name = "Show live values", Callback = function() home:Select() end })
 
-local windowGroup = interface:AddGroup({ Name = "Window", Icon = icon("sliders") })
-windowGroup:AddButton({ Name = "Toggle Sidebar", Callback = function() window:ToggleSidebar() end })
-windowGroup:AddButton({
-	Name = "Reset Settings",
-	Description = "Shows a confirmation dialog",
+local toasts = feedback:AddGroup({ Name = "Notification gallery", Icon = icon("eye") })
+for _, tier in { "Info", "Success", "Warning", "Alert" } do
+	local notificationTier = tier
+	toasts:AddButton({
+		Name = notificationTier .. " notification",
+		Callback = function()
+			notify(notificationTier .. " preview", if notificationTier == "Alert" then "This stays until dismissed. Tap its close control." else "Tap, dismiss, or let the timer finish.", notificationTier)
+		end,
+	})
+end
+
+local dialogs = feedback:AddGroup({ Name = "Confirmation flow", Icon = icon("user") })
+local result = dialogs:AddLabel("Waiting for a decision.")
+dialogs:AddButton({
+	Name = "Open confirmation",
 	Callback = function()
 		window:Confirm({
-			Title = "Reset all settings?",
-			Text = "Every toggle, slider and dropdown goes back to its default.",
-			ConfirmText = "Reset",
-			Danger = true,
+			Title = "Apply this preview?", Text = "No game settings will be changed. Choose either action to test the result.",
+			ConfirmText = "Apply", CancelText = "Keep current",
 			Callback = function(confirmed)
-				Meion:Notify({ Title = if confirmed then "Settings reset" else "Nothing changed" })
+				if alive then
+					result:SetText(if confirmed then "Confirmed: preview applied." else "Canceled: nothing changed.")
+				end
 			end,
 		})
 	end,
 })
+
+local performance = checks:AddGroup({ Name = "Frame-rate sample", Icon = icon("crosshair") })
+local sampleResult = performance:AddLabel("Idle. No demo frame listener is running.")
+performance:AddLabel("Take a five-second sample, then repeat with the same game and camera after obfuscation. This measures the whole client, not just the UI.")
+performance:AddButton({
+	Name = "Sample FPS for 5 seconds",
+	Callback = function()
+		if sampling or not alive then
+			return
+		end
+		sampling = true
+		local frames, elapsed, worst = 0, 0, 0
+		sampleResult:SetText("Sampling... keep your camera and scene consistent.")
+		sampleConnection = game:GetService("RunService").RenderStepped:Connect(function(dt)
+			frames += 1
+			elapsed += dt
+			worst = math.max(worst, dt)
+			if elapsed >= 5 then
+				sampleConnection:Disconnect()
+				sampleConnection = nil
+				sampling = false
+				if alive then
+					sampleResult:SetText(string.format("Average: %.1f fps\nSlowest frame: %.1f ms\nSample complete. Listener disconnected.", frames / elapsed, worst * 1000))
+				end
+			end
+		end)
+	end,
+})
+
+local assets = checks:AddGroup({ Name = "Asset & layout checks", Icon = icon("home") })
+assets:AddLabel("You should see home, sliders, eye, crosshair and user icons across these tabs and cards. The repeated home icon also exercises cached asset registration.")
+assets:AddLabel("Blank local icons? Check Meion/icons in the executor workspace and support for getcustomasset or getsynasset. The offline build includes the files.")
+assets:AddLabel("This demo uses the library's default window settings and font. Continue past the welcome page, then minimize to check the rolling FPS/ping counters.")
+assets:AddButton({ Name = "Toggle maximized", Callback = function() window:ToggleMaximized() end })
+
+home:Select()
